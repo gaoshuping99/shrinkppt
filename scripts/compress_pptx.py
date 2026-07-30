@@ -23,6 +23,7 @@ import os
 import platform
 import re
 import shutil
+import subprocess
 import sys
 import zipfile
 
@@ -53,6 +54,66 @@ import report as R
 MARKER = "docProps/pptxshrink.json"
 PRECOMPRESSED_EXT = {"jpg", "jpeg", "png", "gif", "mp4", "mov", "m4v", "m4a",
                      "mp3", "aac", "heic", "webp"}
+
+
+def _move_to_trash(path: str) -> str:
+    """把文件移到回收站（可恢复），而非永久删除。
+    优先各平台原生回收站；失败则兜底 rename 到同目录 .trash 备份。
+    返回一句人类可读的去向说明。"""
+    ap = os.path.abspath(path)
+    system = platform.system()
+    if system == "Darwin":
+        # macOS：走 Finder，进真正的"废纸篓"（可 Cmd+Z / 右键还原）
+        script = (
+            'tell application "Finder" to move POSIX file '
+            f'{_osa_quote(ap)} to trash'
+        )
+        try:
+            r = subprocess.run(["osascript", "-e", script],
+                               capture_output=True, timeout=30)
+            if r.returncode == 0:
+                return "已移入废纸篓 (macOS Trash)"
+        except (OSError, subprocess.SubprocessError):
+            pass
+    elif system == "Windows":
+        # Windows：优先 send2trash（若装了），否则兜底
+        try:
+            import send2trash  # type: ignore
+            send2trash.send2trash(ap)
+            return "已移入回收站 (Recycle Bin)"
+        except Exception:
+            pass
+    else:
+        # Linux：freedesktop 回收站（若装了 send2trash / gio）
+        try:
+            import send2trash  # type: ignore
+            send2trash.send2trash(ap)
+            return "已移入回收站 (Trash)"
+        except Exception:
+            try:
+                r = subprocess.run(["gio", "trash", ap],
+                                   capture_output=True, timeout=30)
+                if r.returncode == 0:
+                    return "已移入回收站 (gio trash)"
+            except (OSError, subprocess.SubprocessError):
+                pass
+    # 兜底：无法进系统回收站时，改名到同目录 .pptxshrink-trash/ 里保底（绝不永久删）
+    backup_dir = os.path.join(os.path.dirname(ap), ".pptxshrink-trash")
+    os.makedirs(backup_dir, exist_ok=True)
+    dest = os.path.join(backup_dir, os.path.basename(ap))
+    if os.path.exists(dest):
+        stem_, ext_ = os.path.splitext(os.path.basename(ap))
+        n = 1
+        while os.path.exists(dest):
+            dest = os.path.join(backup_dir, f"{stem_}.{n}{ext_}")
+            n += 1
+    os.replace(ap, dest)
+    return f"系统回收站不可用，已改存到 {dest}（未永久删除）"
+
+
+def _osa_quote(s: str) -> str:
+    """AppleScript 字符串转义（用于 osascript -e）。"""
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 # 硬依赖：三平台都有现成包（键=命令名，值=各平台包名）
 REQUIRED_TOOLS = {
@@ -205,6 +266,20 @@ def _structural_issues(path: str) -> set[str]:
             used = set(re.findall(rb'r:(?:id|embed|link)="([^"]+)"', z.read(n)))
             for rid in used - rel_ids:
                 issues.add(f"broken-relref:{n}:{rid.decode()}")
+        # 空版式母版：被引用的 slideMaster 若 <p:sldLayoutIdLst> 为空，PowerPoint 判定
+        # 文件损坏（规范要求至少一个 layout）。LibreOffice/python-pptx 容忍此违规，
+        # 故必须显式拦截，否则删版式过头会产出 PowerPoint 打不开的文件。
+        for n in names:
+            if not re.match(r'ppt/slideMasters/slideMaster\d+\.xml$', n):
+                continue
+            if n not in referenced:      # 未被 presentation 引用的 master 不算数
+                continue
+            mdata = z.read(n)
+            mm = re.search(rb'<p:sldLayoutIdLst\b[^>]*>(.*?)</p:sldLayoutIdLst>', mdata, re.S)
+            has_layout = bool(mm and re.search(rb'<p:sldLayoutId\b', mm.group(1)))
+            # 自闭合 <p:sldLayoutIdLst/> 或空 <...></...> 都视为无版式
+            if not has_layout:
+                issues.add(f"empty-layout-master:{n}")
     return issues
 
 
@@ -280,7 +355,7 @@ def compress(input_pptx: str, out_dir: str, *, analyze_only: bool,
              still_large_mb: float = 10.0, lang: str = "en",
              video_crf: int = 23, video_max_width: int = 1920,
              video_max_height: int = 1080, video_fps: float | None = None,
-             audio_bitrate: str = "128k") -> dict:
+             audio_bitrate: str = "128k", in_place: bool = True) -> dict:
     if _is_encrypted(input_pptx):
         raise SystemExit("Error: encrypted PPTX is not supported. "
                          "Please remove the password in PowerPoint first. "
@@ -430,7 +505,12 @@ def compress(input_pptx: str, out_dir: str, *, analyze_only: bool,
 
     # ---- 重打包（原子写：先写临时文件，校验通过后再提交为正式产物）----
     stem = os.path.splitext(os.path.basename(input_pptx))[0]
-    out_pptx = os.path.join(out_dir, f"{stem}.compressed.pptx")
+    orig_bytes = os.path.getsize(input_pptx)  # 就地模式会覆盖原路径，先记原始大小供报告用
+    if in_place:
+        # 就地模式：产物用原文件名、放回原位置；原文件校验通过后移入回收站
+        out_pptx = os.path.abspath(input_pptx)
+    else:
+        out_pptx = os.path.join(out_dir, f"{stem}.compressed.pptx")
     tmp_pptx = os.path.join(out_dir, f".{stem}.compressed.tmp.pptx")  # 临时备份产物
 
     import json
@@ -483,9 +563,16 @@ def compress(input_pptx: str, out_dir: str, *, analyze_only: bool,
             f"（压缩后校验未通过，已丢弃临时产物，原文件未改动。）")
 
     # 校验通过：提交（临时产物 → 正式产物，原子 rename）
-    if os.path.exists(out_pptx):
-        os.remove(out_pptx)
-    os.replace(tmp_pptx, out_pptx)
+    if in_place:
+        # 就地模式：先把原文件移入回收站（可恢复），再把压缩产物放回原路径。
+        # 顺序保证：校验已过 + baseline 已在上面基于原文件算好，此刻移原文件安全。
+        trash_note = _move_to_trash(out_pptx)
+        warnings.append(f"trashed-original|{trash_note}")
+        os.replace(tmp_pptx, out_pptx)
+    else:
+        if os.path.exists(out_pptx):
+            os.remove(out_pptx)
+        os.replace(tmp_pptx, out_pptx)
     warnings.append(f"post-check|{detail}")
     # 幂等命中提示：若有 media 因 sha 命中上次标记而跳过，明确告知（消除"第二次仍报同样节省"的困惑）
     _skipped = sum(1 for r in results if r.get("reason") == "already-compressed")
@@ -501,7 +588,7 @@ def compress(input_pptx: str, out_dir: str, *, analyze_only: bool,
         pass
 
     out_bytes = os.path.getsize(out_pptx)
-    rep = R.build_report(input_pptx, out_pptx, os.path.getsize(input_pptx),
+    rep = R.build_report(input_pptx, out_pptx, orig_bytes,
                          out_bytes, index, results, xml_touched, warnings, _now_iso())
 
     # ---- 压缩后仍很大 → 自动触发残余大头详细分析 ----
@@ -616,6 +703,9 @@ def main():
     ap.add_argument("--out", default=None,
                     help="输出目录(默认: 输入文件所在目录)")
     ap.add_argument("--analyze-only", action="store_true", help="只出体积分析报告")
+    ap.add_argument("--keep-original", action="store_true",
+                    help="保留原文件、产物另存为 <name>.compressed.pptx"
+                         "(默认关：默认就地压缩——产物用原文件名放回原位置，原文件移入回收站)")
     ap.add_argument("--no-repack-formats", action="store_true", help="关闭 PNG→JPEG 跨格式转换")
     ap.add_argument("--subset-fonts", action="store_true",
                     help="字体子集化(破坏性,默认关:会锁死文字编辑)")
@@ -667,6 +757,12 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
 
     clean = not args.no_clean
+    # 默认就地压缩：产物用原名放回原位、原文件进回收站。
+    # 例外：--keep-original 保留旧行为；--analyze-only 不落文件不动原件；
+    #       显式 --out 指定了别的目录时，就地语义不适用，退回 .compressed.pptx。
+    in_place = (not args.keep_original
+                and not args.analyze_only
+                and args.out is None)
     compress(args.input, out_dir,
              analyze_only=args.analyze_only,
              repack_formats=not args.no_repack_formats,
@@ -684,7 +780,8 @@ def main():
              video_max_width=args.video_max_width,
              video_max_height=args.video_max_height,
              video_fps=args.video_fps,
-             audio_bitrate=args.audio_bitrate)
+             audio_bitrate=args.audio_bitrate,
+             in_place=in_place)
 
 
 if __name__ == "__main__":

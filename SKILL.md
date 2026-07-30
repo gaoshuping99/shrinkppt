@@ -47,7 +47,11 @@ Python 3.9+. Uses only stdlib `zipfile` for (un)packing.
 ```bash
 python3 scripts/compress_pptx.py <input.pptx>
 ```
-- Output → **input file's directory** as `<name>.compressed.pptx` + `.report.json`/`.report.txt`.
+- **Output (default = in-place)**: the compressed deck **replaces the original** — same
+  filename, same location. The original source file is **moved to the OS Trash/Recycle Bin**
+  (recoverable, never permanently deleted). `.report.json`/`.report.txt` are written alongside.
+  Use **`--keep-original`** to keep the source untouched and write to `<name>.compressed.pptx`
+  instead; passing an explicit `--out DIR` also implies keep-original.
 - On by default: image downsample (2× retina) + JPEG re-encode, opaque **PNG→JPEG**,
   transparent PNG quantize, video/audio re-encode, and redundancy cleanup
   (crop-pixel discard, drop unused layouts, drop redundant thumbnail).
@@ -61,7 +65,8 @@ python3 scripts/compress_pptx.py <input.pptx>
   + no dangling relationship refs, diffed against the original so pre-existing PowerPoint
   quirks don't cause false rollbacks; plus a LibreOffice render pass if available) →
   only then commits. **If validation fails it discards the temp and errors; the original
-  is never touched.**
+  is never touched** (in in-place mode the source is moved to Trash only *after* validation
+  passes, so a failed run leaves the original exactly where it was).
 - If still large (>10MB) it appends a "biggest remaining" breakdown with page + element + hints.
 
 ## Analyze only

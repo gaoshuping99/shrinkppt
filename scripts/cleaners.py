@@ -145,12 +145,49 @@ def drop_unused_layouts(raw, drops, xml_overrides, results, warnings):
             rels = raw.get(f"ppt/slides/_rels/{posixpath.basename(n)}.rels", b"")
             for m in re.finditer(rb'Target="([^"]*slideLayouts/slideLayout\d+\.xml)"', rels):
                 used.add(posixpath.normpath("ppt/slides/" + m.group(1).decode()))
+
+    masters = [n for n in raw if re.match(r'ppt/slideMasters/slideMaster\d+\.xml$', n)]
+
+    # 建立 layout -> master 归属映射（靠 master rels 里的 slideLayout 关系）
+    layout_master = {}   # layout_path -> master_path
+    for mpath in masters:
+        mrels_path = f"ppt/slideMasters/_rels/{mpath.split('/')[-1]}.rels"
+        mrels = raw.get(mrels_path, b"")
+        for m in re.finditer(rb'Target="([^"]*slideLayouts/slideLayout\d+\.xml)"', mrels):
+            lp = posixpath.normpath("ppt/slideMasters/" + m.group(1).decode())
+            layout_master[lp] = mpath
+
     unused = [l for l in layouts if l not in used]
     if not unused:
         return 0
 
+    # 护栏：每个 master 必须至少保留一个 layout。OOXML 规范要求被引用的
+    # slideMaster 的 <p:sldLayoutIdLst> 非空——删空会让 PowerPoint 判定文件
+    # 损坏（LibreOffice/python-pptx 容忍此违规，故校验易漏）。为每个 master
+    # 统计其保留的 layout 数，一旦要降到 0 就把该条 layout 移出 unused。
+    kept_per_master = {}   # master_path -> 保留的 layout 数
+    for lay in layouts:
+        mp = layout_master.get(lay)
+        if mp is None:
+            continue
+        if lay not in unused:                    # 被 slide 引用 → 保留
+            kept_per_master[mp] = kept_per_master.get(mp, 0) + 1
+        else:
+            kept_per_master.setdefault(mp, 0)
+    # 若某 master 一个都没被 slide 引用，从它的 unused 里保留第一个
+    safe_unused = []
+    for lay in unused:
+        mp = layout_master.get(lay)
+        if mp is not None and kept_per_master.get(mp, 0) == 0:
+            # 保这一个，兑现"至少一个"，后续同 master 的可继续删
+            kept_per_master[mp] = 1
+            continue
+        safe_unused.append(lay)
+    unused = safe_unused
+    if not unused:
+        return 0
+
     # 每个 master：删 sldLayoutId 指向 unused 的条目 + 删 master rels 对应 Relationship
-    masters = [n for n in raw if re.match(r'ppt/slideMasters/slideMaster\d+\.xml$', n)]
     dropped = 0
     for lay in unused:
         lay_base = lay.split("/")[-1].encode()  # slideLayoutN.xml

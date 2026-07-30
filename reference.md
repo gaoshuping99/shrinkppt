@@ -65,3 +65,27 @@ GIF → 保留（本机无 gifsicle）；EMF/WMF → 跳过（不光栅化）
 36.1MB（4000px JPEG + 3000px 无透明 PNG + 1200px 透明 PNG，3 页）→ 571KB（-98.5%），
 LibreOffice 可渲染成 PDF（= PowerPoint 可打开），幂等二次压缩 0 变动。
 真实照片 deck 收益通常 50–85%。
+
+## Bug 修复记录
+
+### 空版式母版（2026-07-30，PowerPoint 报"内容有问题"）
+**症状**：删版式后产物在 PowerPoint 打开报"发现内容有问题，可尝试修复"，但
+LibreOffice 渲染 OK、python-pptx 加载 OK，skill 自身校验也判"structure OK"。
+
+**根因**：`drop_unused_layouts` 的"被引用"判断只统计了 **slide 直接引用**的
+layout，漏了 **master 通过 `sldLayoutIdLst` 引用**的 layout。多母版 deck 里，
+某个 master（如设计模板附带的 slideMaster2）的 31 个版式全没被 slide 直接用到，
+于是被全部删光，留下 `<p:sldLayoutIdLst></p:sldLayoutIdLst>` 空列表的孤儿母版。
+**OOXML 规范要求被引用的 slideMaster 至少有一个 slideLayout**——空列表 =
+文件损坏。LibreOffice/python-pptx 容忍此违规（所以校验漏过），只有 PowerPoint 严格拒绝。
+
+**修复（两层防御）**：
+1. `drop_unused_layouts` 加护栏：按 master rels 建 layout→master 归属映射，
+   任何 master 一旦要被删到 0 个版式，就为它保留一个（`kept_per_master` 计数）。
+2. `_structural_issues` 加 `empty-layout-master:` 检测：被 presentation 引用的
+   master 若 `sldLayoutIdLst` 无 `<p:sldLayoutId>`（含自闭合/空标签）即报问题，
+   靠差集机制只拦压缩产物新引入的空版式 → 触发回滚。
+
+**教训**：LibreOffice + python-pptx 都不是 PowerPoint 的严格校验，二者通过 ≠
+PowerPoint 能开。涉及 master/layout/rels 结构删改时，必须显式校验 OOXML 的
+强制约束（此例：被引用 master 版式非空）。
