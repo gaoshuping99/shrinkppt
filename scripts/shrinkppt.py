@@ -355,7 +355,8 @@ def compress(input_pptx: str, out_dir: str, *, analyze_only: bool,
              still_large_mb: float = 10.0, lang: str = "en",
              video_crf: int = 23, video_max_width: int = 1920,
              video_max_height: int = 1080, video_fps: float | None = None,
-             audio_bitrate: str = "128k", in_place: bool = True) -> dict:
+             audio_bitrate: str = "128k", in_place: bool = True,
+             write_report: bool = False) -> dict:
     if _is_encrypted(input_pptx):
         raise SystemExit("Error: encrypted PPTX is not supported. "
                          "Please remove the password in PowerPoint first. "
@@ -400,7 +401,8 @@ def compress(input_pptx: str, out_dir: str, *, analyze_only: bool,
                              index, results, [], warnings, _now_iso())
         text = R.render_text(rep, index, analyze_only=True, lang=lang)
         stem = os.path.splitext(os.path.basename(input_pptx))[0]
-        R.write_reports(out_dir, stem, rep, text)
+        if write_report:
+            R.write_reports(out_dir, stem, rep, text)
         _safe_print(text)
         return rep
 
@@ -597,7 +599,8 @@ def compress(input_pptx: str, out_dir: str, *, analyze_only: bool,
         rep["still_large"] = _residual_analysis(rep, index, out_bytes, still_large_mb, input_pptx)
 
     text = R.render_text(rep, index, analyze_only=False, lang=lang)
-    R.write_reports(out_dir, stem, rep, text)
+    if write_report:
+        R.write_reports(out_dir, stem, rep, text)
     _safe_print(text)
     return rep
 
@@ -731,6 +734,8 @@ def main():
                     help="压缩后超过此体积(MB)则附残余大头详细分析(默认10)")
     ap.add_argument("--lang", choices=["en", "zh"], default="en",
                     help="报告语言 (default: en)")
+    ap.add_argument("--report", action="store_true",
+                    help="额外写出 .report.txt/.report.json 报告文件(默认只打印到终端)")
     args = ap.parse_args()
 
     check_deps()  # 硬依赖校验，缺则报错退出
@@ -781,7 +786,8 @@ def main():
              video_max_height=args.video_max_height,
              video_fps=args.video_fps,
              audio_bitrate=args.audio_bitrate,
-             in_place=in_place)
+             in_place=in_place,
+             write_report=args.report)
 
 
 if __name__ == "__main__":

@@ -49,8 +49,9 @@ python3 scripts/shrinkppt.py deck.pptx --analyze-only
 python3 scripts/shrinkppt.py deck.pptx --lang zh
 ```
 
-Output lands next to the input as `deck.compressed.pptx` plus `.report.txt` /
-`.report.json`. The original file is never modified. See `SKILL.md` for all flags.
+Output lands next to the input as `deck.compressed.pptx`. The size report is
+printed to the terminal; pass `--report` to also write `.report.txt` / `.report.json`.
+The original file is never modified. See `SKILL.md` for all flags.
 
 ## Safety
 

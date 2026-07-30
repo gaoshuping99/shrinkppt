@@ -49,7 +49,8 @@ python3 scripts/shrinkppt.py <input.pptx>
 ```
 - **Output (default = in-place)**: the compressed deck **replaces the original** — same
   filename, same location. The original source file is **moved to the OS Trash/Recycle Bin**
-  (recoverable, never permanently deleted). `.report.json`/`.report.txt` are written alongside.
+  (recoverable, never permanently deleted). The size report is printed to the terminal;
+  pass **`--report`** to also write `.report.json`/`.report.txt` alongside.
   Use **`--keep-original`** to keep the source untouched and write to `<name>.compressed.pptx`
   instead; passing an explicit `--out DIR` also implies keep-original.
 - On by default: image downsample (2× retina) + JPEG re-encode, opaque **PNG→JPEG**,
@@ -79,6 +80,7 @@ python3 scripts/shrinkppt.py <input.pptx> --analyze-only
 |---|---|---|
 | `--out DIR` | input file's dir | output directory |
 | `--lang en\|zh` | en | report language |
+| `--report` | off | also write `.report.txt`/`.report.json` (default: terminal only) |
 | `--av-codec auto\|hevc\|x264` | auto | video codec (auto: hevc_videotoolbox on macOS, libx264 elsewhere) |
 | `--no-repack-formats` | off | disable PNG→JPEG cross-format |
 | `--subset-fonts` | off | font subsetting (**destructive**: locks text editing) |
