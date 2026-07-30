@@ -1,4 +1,4 @@
-# pptx-shrink 参考
+# ShrinkPPT · PPT减减肥 参考
 
 ## 架构：为什么不用 pptx skill 的 unpack.py/pack.py
 那两个脚本会 pretty-print XML（minidom 重序列化）、转义智能引号、pack 时 schema 校验+重序列化——对"编辑文本"有用，对"纯压缩媒体"多余且有风险（改 XML bytes、拖慢、校验噪音）。
@@ -19,7 +19,7 @@
   - EMU→px：`px = EMU / 914400 * 96`（=EMU/9525）。
 - `mediacodecs.py` — 编码封装（**注意：不能叫 codecs.py，会撞 Python 标准库**）。
 - `report.py` — JSON + 中文文本报告。
-- `compress_pptx.py` — 编排：analyze/compress、阈值门、成对改 XML、重打包、幂等标记。
+- `shrinkppt.py` — 编排：analyze/compress、阈值门、成对改 XML、重打包、幂等标记。
 
 ## 图片决策树
 ```
@@ -49,7 +49,7 @@ GIF → 保留（本机无 gifsicle）；EMF/WMF → 跳过（不光栅化）
 
 ## 幂等与阈值
 - 阈值门：`orig-new >= min_save_kb*1024` 或 `new/orig <= 0.90` 才接受。
-- 输出写 `docProps/pptxshrink.json` = `{tool, version, media_sha:{path:sha256}}`；再压时命中 sha 直接跳过。
+- 输出写 `docProps/shrinkppt.json` = `{tool, version, media_sha:{path:sha256}}`；再压时命中 sha 直接跳过。
 
 ## 已知边界
 | 场景 | 行为 |

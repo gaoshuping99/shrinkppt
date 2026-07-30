@@ -1,5 +1,5 @@
 ---
-name: pptx-shrink
+name: shrinkppt
 description: >
   Compress / shrink / 压缩 a .pptx presentation to the smallest size with
   visually-lossless quality, and report where the size comes from (per page,
@@ -15,7 +15,7 @@ description: >
 license: MIT
 ---
 
-# pptx-shrink — visually-lossless maximum PPTX compression
+# ShrinkPPT · PPT减减肥 — visually-lossless maximum PPTX compression
 
 Compress a .pptx to the smallest size a human can't tell apart, and report where
 the size comes from (**page + element + bytes**). It re-encodes each embedded media
@@ -45,7 +45,7 @@ Python 3.9+. Uses only stdlib `zipfile` for (un)packing.
 
 ## One-shot compress (max, safe defaults)
 ```bash
-python3 scripts/compress_pptx.py <input.pptx>
+python3 scripts/shrinkppt.py <input.pptx>
 ```
 - **Output (default = in-place)**: the compressed deck **replaces the original** — same
   filename, same location. The original source file is **moved to the OS Trash/Recycle Bin**
@@ -71,7 +71,7 @@ python3 scripts/compress_pptx.py <input.pptx>
 
 ## Analyze only
 ```bash
-python3 scripts/compress_pptx.py <input.pptx> --analyze-only
+python3 scripts/shrinkppt.py <input.pptx> --analyze-only
 ```
 
 ## Options
@@ -102,7 +102,7 @@ command (e.g. `--video-crf 28 --video-max-width 1280`) to shrink it further.
 - PNG→JPEG only for **opaque** PNGs; transparent ones go through pngquant.
 - Encrypted pptx → clear error (remove password first).
 - External-link media / EMF·WMF vector / animated GIF are kept by design (noted in report).
-- **Idempotent**: a sidecar `<name>.pptxshrink.json` records media sha256; re-running skips
+- **Idempotent**: a sidecar `<name>.shrinkppt.json` records media sha256; re-running skips
   already-processed media (no double-lossy degradation).
 
 See `reference.md` for architecture and the pitfalls hardened against.

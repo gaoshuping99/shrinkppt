@@ -40,7 +40,7 @@ python -c "import PIL; print(PIL.__version__)"
 Temporarily rename or remove one tool from PATH (e.g. rename `pngquant.exe`), then:
 
 ```powershell
-python scripts\compress_pptx.py some.pptx
+python scripts\shrinkppt.py some.pptx
 ```
 
 **Expected / 预期**: exits non-zero (`echo %ERRORLEVEL%` ≠ 0), prints
@@ -55,7 +55,7 @@ Use a real deck with images (ideally also an embedded video). Put it at e.g.
 `C:\Users\<you>\Documents\deck.pptx`, then:
 
 ```powershell
-python scripts\compress_pptx.py "C:\Users\<you>\Documents\deck.pptx"
+python scripts\shrinkppt.py "C:\Users\<you>\Documents\deck.pptx"
 ```
 
 **Expected / 预期**:
@@ -83,7 +83,7 @@ hyperlinks work. (This is the definitive check that macOS/LibreOffice can't full
 Use a deck with an embedded video:
 
 ```powershell
-python scripts\compress_pptx.py "deck_with_video.pptx"
+python scripts\shrinkppt.py "deck_with_video.pptx"
 ```
 
 **Expected / 预期**: video shrinks; report action shows `video H.264 re-encode`
@@ -107,7 +107,7 @@ If LibreOffice is installed (step 0), the report note should read
 ## 6. Bilingual report / 双语报告
 
 ```powershell
-python scripts\compress_pptx.py deck.pptx --lang zh
+python scripts\shrinkppt.py deck.pptx --lang zh
 ```
 
 **Expected / 预期**: report is in Chinese (`PPT 压缩完成 ✅`, `按类型：` …).
@@ -119,7 +119,7 @@ Default (no `--lang`) is English. No garbled characters in the Windows console
 ## 7. Analyze-only / 仅分析
 
 ```powershell
-python scripts\compress_pptx.py deck.pptx --analyze-only
+python scripts\shrinkppt.py deck.pptx --analyze-only
 ```
 
 **Expected / 预期**: prints a size breakdown (per page/element), writes NO
@@ -150,13 +150,13 @@ Windows decks often live under paths with spaces. **Direct invocation** (quote t
 whole path) works reliably in cmd, PowerShell 5.1 and PowerShell 7:
 
 ```powershell
-python "scripts\compress_pptx.py" "C:\Users\<you>\OneDrive - Company\My Deck (final).pptx"
+python "scripts\shrinkppt.py" "C:\Users\<you>\OneDrive - Company\My Deck (final).pptx"
 ```
 
 If you script it in PowerShell, use the **call operator `&`** (simplest, works in 5.1 & 7):
 
 ```powershell
-& python "scripts\compress_pptx.py" "C:\Users\<you>\OneDrive - Company\My Deck (final).pptx"
+& python "scripts\shrinkppt.py" "C:\Users\<you>\OneDrive - Company\My Deck (final).pptx"
 ```
 
 **Avoid `Start-Process -ArgumentList @(...)`** for spaced paths — Windows PowerShell 5.1
@@ -165,7 +165,7 @@ extra args (`error: unrecognized arguments: ...`). If you truly need `Start-Proc
 single pre-quoted argument string:
 
 ```powershell
-$args = '"scripts\compress_pptx.py" "C:\Users\<you>\OneDrive - Company\My Deck (final).pptx"'
+$args = '"scripts\shrinkppt.py" "C:\Users\<you>\OneDrive - Company\My Deck (final).pptx"'
 Start-Process -FilePath python -ArgumentList $args -NoNewWindow -Wait
 ```
 
@@ -183,5 +183,5 @@ video, hyperlinks, many layouts). Then it's safe to publish to a skill hub.
 
 If step 3 ever shows the repair dialog, capture the deck and run the built-in strict
 check to see what structural issue was introduced (compare against the original):
-the validator in `scripts/compress_pptx.py` (`_structural_issues`) already flags
+the validator in `scripts/shrinkppt.py` (`_structural_issues`) already flags
 dangling refs / orphan parts / undeclared extensions / broken relationship refs.

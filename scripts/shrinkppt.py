@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""compress_pptx.py — PPT 压缩编排入口（跨平台：macOS / Windows / Linux）。
+"""shrinkppt.py — PPT 压缩编排入口（跨平台：macOS / Windows / Linux）。
 
 用法:
-  python compress_pptx.py <input.pptx> [--out DIR]
+  python shrinkppt.py <input.pptx> [--out DIR]
       [--no-repack-formats]   # 默认开: PNG→JPEG 跨格式(会成对改 Content_Types+rels)
       [--subset-fonts]        # 默认关: 字体子集化(破坏性)
       [--apply-crop]          # 默认关: 裁剪像素丢弃(改 slide XML)
       [--av-codec auto|hevc|x264] [--jpeg-quality 88] [--retina 2.0]
       [--min-save-kb 64] [--lang en|zh]
-  python compress_pptx.py <input.pptx> --analyze-only   # 只出报告, 不写新 pptx
+  python shrinkppt.py <input.pptx> --analyze-only   # 只出报告, 不写新 pptx
 
 核心不动 XML；唯一例外是 PNG→JPEG 时成对改 [Content_Types].xml 与对应 rels 的扩展名。
 默认输出到输入文件同目录（可 --out 覆盖）。
@@ -51,7 +51,7 @@ import mediacodecs as C
 import cleaners as CL
 import report as R
 
-MARKER = "docProps/pptxshrink.json"
+MARKER = "docProps/shrinkppt.json"
 PRECOMPRESSED_EXT = {"jpg", "jpeg", "png", "gif", "mp4", "mov", "m4v", "m4a",
                      "mp3", "aac", "heic", "webp"}
 
@@ -97,8 +97,8 @@ def _move_to_trash(path: str) -> str:
                     return "已移入回收站 (gio trash)"
             except (OSError, subprocess.SubprocessError):
                 pass
-    # 兜底：无法进系统回收站时，改名到同目录 .pptxshrink-trash/ 里保底（绝不永久删）
-    backup_dir = os.path.join(os.path.dirname(ap), ".pptxshrink-trash")
+    # 兜底：无法进系统回收站时，改名到同目录 .shrinkppt-trash/ 里保底（绝不永久删）
+    backup_dir = os.path.join(os.path.dirname(ap), ".shrinkppt-trash")
     os.makedirs(backup_dir, exist_ok=True)
     dest = os.path.join(backup_dir, os.path.basename(ap))
     if os.path.exists(dest):
@@ -137,7 +137,7 @@ def check_deps() -> None:
         return
 
     sysname = platform.system()
-    lines = ["Error: missing required dependencies; pptx-shrink cannot run.",
+    lines = ["Error: missing required dependencies; shrinkppt cannot run.",
              "错误：缺少必需依赖工具，无法运行。", ""]
     if missing:
         lines.append(f"Missing CLI tools / 缺少工具: {', '.join(missing)}")
@@ -370,7 +370,7 @@ def compress(input_pptx: str, out_dir: str, *, analyze_only: bool,
     # 已处理标记（幂等）——存为输出目录旁的 sidecar，绝不塞进 pptx 包内，
     # 否则会成为"无 rels 引用的孤儿部件"，PowerPoint 判为损坏。
     prev_marker = {}
-    sidecar = os.path.join(out_dir, f".{os.path.splitext(os.path.basename(input_pptx))[0]}.pptxshrink.json")
+    sidecar = os.path.join(out_dir, f".{os.path.splitext(os.path.basename(input_pptx))[0]}.shrinkppt.json")
     if os.path.exists(sidecar):
         import json
         try:
@@ -582,7 +582,7 @@ def compress(input_pptx: str, out_dir: str, *, analyze_only: bool,
     # 写幂等标记 sidecar（在包外，不影响 pptx 结构）
     try:
         with open(sidecar, "w", encoding="utf-8") as f:
-            json.dump({"tool": "pptx-shrink", "version": "1.0.1",
+            json.dump({"tool": "shrinkppt", "version": "1.0.1",
                        "media_sha": final_media_sha}, f, ensure_ascii=False)
     except OSError:
         pass
@@ -638,7 +638,7 @@ def _residual_analysis(rep, index, out_bytes, threshold_mb, input_pptx=None):
     if input_pptx and out_bytes and video_bytes / out_bytes > 0.5:
         base = os.path.basename(input_pptx)
         result["suggest_cmd"] = (
-            f'python3 compress_pptx.py "{base}" '
+            f'python3 shrinkppt.py "{base}" '
             f'--video-crf 28 --video-max-width 1280')
     return result
 

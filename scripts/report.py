@@ -253,7 +253,7 @@ def build_report(input_path: str, output_path: str | None,
 
     saved_bytes = (input_bytes - output_bytes) if output_bytes is not None else 0
     return {
-        "tool": "pptx-shrink", "version": "1.1.0", "generated_at": now_iso,
+        "tool": "shrinkppt", "version": "1.1.0", "generated_at": now_iso,
         "input": {"path": input_path, "bytes": input_bytes},
         "output": {"path": output_path, "bytes": output_bytes} if output_path else None,
         "summary": {

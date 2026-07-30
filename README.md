@@ -1,4 +1,6 @@
-# pptx-shrink
+# ShrinkPPT · PPT减减肥
+
+> Shrink a bloated PowerPoint to a fraction of its size — losslessly to the eye.
 
 Visually-lossless maximum compression for PowerPoint `.pptx` files, with a
 size-breakdown report (per page, per element, per byte). Cross-platform
@@ -38,13 +40,13 @@ back to ImageMagick), `fonttools`/`pyftsubset` (`--subset-fonts`), LibreOffice
 
 ```bash
 # Compress to smallest visually-lossless size (safe defaults)
-python3 scripts/compress_pptx.py deck.pptx
+python3 scripts/shrinkppt.py deck.pptx
 
 # Analyze only — show what's bloating the deck
-python3 scripts/compress_pptx.py deck.pptx --analyze-only
+python3 scripts/shrinkppt.py deck.pptx --analyze-only
 
 # Chinese report
-python3 scripts/compress_pptx.py deck.pptx --lang zh
+python3 scripts/shrinkppt.py deck.pptx --lang zh
 ```
 
 Output lands next to the input as `deck.compressed.pptx` plus `.report.txt` /

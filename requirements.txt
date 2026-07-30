@@ -1,4 +1,4 @@
-# pptx-shrink Python dependencies
+# shrinkppt Python dependencies
 # Hard requirement:
 Pillow>=9.0
 # Optional (only for --subset-fonts):
