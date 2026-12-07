@@ -79,8 +79,8 @@ def png_has_alpha(data: bytes) -> bool:
     import io
     try:
         im = Image.open(io.BytesIO(data))
-        if "A" not in im.getbands() and im.mode not in ("RGBA", "LA", "PA"):
-            return False
+        # 调色板 PNG 的透明度存放在 tRNS / im.info["transparency"]，
+        # mode 仍可能只是 "P"，不能仅靠 getbands() 判断。
         alpha = im.convert("RGBA").getchannel("A")
         return alpha.getextrema()[0] < 255
     except Exception:

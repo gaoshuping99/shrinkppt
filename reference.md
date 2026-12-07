@@ -33,7 +33,12 @@ PNG
 TIFF/BMP → 按 PNG 分支（转 JPEG 或量化）
 GIF → 保留（本机无 gifsicle）；EMF/WMF → 跳过（不光栅化）
 ```
+- alpha 探测统一转 RGBA 后检查通道，也覆盖带 `tRNS` 透明度表的调色板（P 模式）PNG；
+  不能只检查原始 mode/getbands，否则会误转 JPEG、丢失透明背景。
 - 降采样目标 = `min(源图实际像素, 显示px × retina)`，**绝不放大**；一图多引用取最大显示尺寸。
+  有 `srcRect` 裁剪时按保留比例反推所需源图尺寸，保证裁剪后的可见区域仍达到目标像素。
+- 裁剪像素丢弃只处理全 deck 中仅被一个对象引用的媒体；共享媒体（尤其不同 `srcRect`）
+  保留源图和各自裁剪参数，避免连续裁剪同一媒体导致错位或严重模糊。
 
 ## 视频/音频（同容器红线）
 - 视频 mp4/mov/m4v → 同扩展名。编码器按 `--av-codec` 与平台选择：
@@ -46,6 +51,20 @@ GIF → 保留（本机无 gifsicle）；EMF/WMF → 跳过（不光栅化）
 ## 字体子集化（--subset-fonts, 默认关）
 - 收集全 deck `<a:t>` 用字 → `pyftsubset --unicodes=... --desubroutinize`。
 - OOXML 嵌入字体 `.fntdata` 常被前 32 字节 XOR presentation GUID 混淆。**本 skill 保守判断魔数**（`\x00\x01\x00\x00`/`OTTO`/`true`/`ttcf`），非常见魔数即判为混淆并跳过并在报告标注，绝不损坏字体。要支持混淆字体需另加 deobfuscate/reobfuscate。
+
+## 剔除嵌入字体（--strip-embedded-fonts, 默认关）
+嵌入字体往往才是 deck 臃肿的真正大头，而非图片——`.fntdata` 嵌入**完整**字库时（尤其
+CJK 全字库如 *Arial Unicode MS* 单权重 ~12MB）文件可达几十 MB，而 `ppt/media` 很小。
+图片压缩完全够不着这块；`scan_embedded_fonts()` 只读扫 `ppt/fonts/` 总量供报告判断。
+- **与 `--subset-fonts` 的区别**：子集化是"留嵌入但裁字形"（保跨机器但锁编辑、且 `.fntdata`
+  混淆常跳过）；剔除是"整体删嵌入、回退依赖系统字体"（最省但跨机器会字形回退）。两者独立、都默认关。
+- **剔除是四处字节级外科手术**（见 `cleaners.strip_embedded_fonts`）：①删 `ppt/fonts/*.fntdata`
+  及其 `_rels`；②`presentation.xml` 去整段 `<p:embeddedFontLst>` + 删 `embedTrueTypeFonts`/
+  `saveSubsetFonts` 属性；③`presentation.xml.rels` 删所有 `Target="fonts/…"` 关系；
+  ④`[Content_Types].xml` 删 `fntdata` 的 `<Default>`。四处必须全清，漏一处 PowerPoint 可能报损坏。
+- **默认永不自动剔除**：这是跨机器显示的取舍，只能用户定。默认关时若字体总量 > `--embed-font-warn-mb`
+  （默认 5MB），报告打印提醒 + 可复制的 `--strip-embedded-fonts` 命令，交人为判断（`_embedded_font_notice`）。
+- 典型案例：39MB deck 里 29MB(90%) 是嵌入字体；仅图压到 32MB，剔除字体到 3.2MB。
 
 ## 幂等与阈值
 - 阈值门：`orig-new >= min_save_kb*1024` 或 `new/orig <= 0.90` 才接受。

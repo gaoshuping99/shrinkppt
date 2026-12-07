@@ -1,10 +1,13 @@
 """cleaners.py — 冗余清理（会改 slide/master XML，字节级最小改动）。
 
-四项，全部默认关闭、破坏性、报告标注：
-- apply_crop           : 裁剪像素丢弃（Pillow crop 源图 + 删该 slide 的 <a:srcRect/>）
-- drop_unused_layouts  : 删无用版式（未被任何 slide 引用的 slideLayout）
-- drop_hidden          : 删隐藏(hidden="1")/画布外(坐标完全在 sldSz 外) 的 shape
-- strip_fast_save      : 去 fast-save/冗余 part（thumbnail 等，可安全再生）
+清理项，破坏性、报告标注：
+- apply_crop            : 裁剪像素丢弃（Pillow crop 源图 + 删该 slide 的 <a:srcRect/>）
+- drop_unused_layouts   : 删无用版式（未被任何 slide 引用的 slideLayout）
+- drop_hidden           : 删隐藏(hidden="1")/画布外(坐标完全在 sldSz 外) 的 shape
+- strip_fast_save       : 去 fast-save/冗余 part（thumbnail 等，可安全再生）
+- strip_embedded_fonts  : 剔除嵌入字体（删 ppt/fonts/*.fntdata + 去 embeddedFontLst
+                          + 关 embedTrueTypeFonts + 清 rels/Content_Types）——默认关，
+                          需显式 --strip-embedded-fonts。⚠️ 跨机器显示相关，见函数说明。
 
 设计原则：只做能精确定位的字节级删除；任何一步不确定就跳过并标注，绝不损坏文件。
 返回：对 raw(dict) 就地修改 xml_overrides / drops，并往 results/warnings 追加记录。
@@ -38,6 +41,11 @@ def apply_crop(raw, index, optimized, xml_overrides, results, warnings,
     for name in [n for n in raw if n.startswith("ppt/media/")]:
         entry = index.get(name)
         if not entry:
+            continue
+        # 物理裁剪会改写共享 media 的字节。只要它被多个对象/宿主引用，
+        # 各处就可能有不同裁剪（或有的完全不裁剪），因此必须保留源图。
+        # 旧逻辑会对同一源图连续裁多次并删除所有 srcRect，造成错位和马赛克。
+        if len(entry.refs) != 1:
             continue
         # 该 media 被引用的 slide host + srcRect
         for host in {r.host for r in entry.refs if r.scope == "slide"}:
@@ -379,3 +387,78 @@ def strip_fast_save(raw, drops, xml_overrides, results, warnings):
     if dropped:
         warnings.append(f"strip-fast-save|{dropped}")
     return dropped
+
+
+# ---------------- 5. 剔除嵌入字体 ----------------
+def scan_embedded_fonts(raw) -> tuple[int, int]:
+    """只读扫描：返回 (嵌入字体文件数, 总字节)。供报告层判断是否给"字体太大"提醒用。
+    嵌入字体是 PowerPoint「文件>选项>保存>在文件中嵌入字体」产出的 ppt/fonts/*.fntdata，
+    嵌入完整字库时（尤其含中日韩全字库如 Arial Unicode MS）单文件可达 10MB+。"""
+    fonts = [n for n in raw
+             if re.match(r'ppt/fonts/[^/]+\.(fntdata|ttf|otf)$', n) and not n.endswith("/")]
+    return len(fonts), sum(len(raw[n]) for n in fonts)
+
+
+def strip_embedded_fonts(raw, drops, xml_overrides, results, warnings):
+    """剔除全部嵌入字体，把 deck 恢复成"依赖系统已装字体"的常规形态。
+
+    做四件事（字节级、可精确定位）：
+      1) 删 ppt/fonts/*.fntdata|ttf|otf 及其 _rels；
+      2) presentation.xml：去掉整段 <p:embeddedFontLst>…</p:embeddedFontLst>，
+         并移除 embedTrueTypeFonts / saveSubsetFonts 属性；
+      3) presentation.xml.rels：删所有指向 fonts/ 的 Relationship；
+      4) [Content_Types].xml：删 fntdata 的 <Default Extension="fntdata" …>。
+
+    ⚠️ 跨机器显示：剔除后，在没装对应字体的电脑上打开，相应文字会回退到系统默认字体
+    （字形变样，但文字内容与排版位置不变）。仅适合"展示机已装好这些字体"的内部场景；
+    外发给外部/未知环境时应保留嵌入字体（或改用 --subset-fonts 做子集化外发版）。
+
+    默认关闭，需显式 --strip-embedded-fonts；这是有意的（不能替用户做跨机器显示的取舍）。
+    """
+    import posixpath
+    fonts = [n for n in raw
+             if re.match(r'ppt/fonts/[^/]+\.(fntdata|ttf|otf)$', n) and not n.endswith("/")]
+    if not fonts:
+        return 0
+
+    freed = 0
+    for f in fonts:
+        drops.add(f)
+        freed += len(raw[f])
+        frels = f"ppt/fonts/_rels/{posixpath.basename(f)}.rels"
+        if frels in raw:
+            drops.add(frels)
+        results.append({"name": f, "kind": "font",
+                        "orig": len(raw[f]), "new": 0, "accepted": True,
+                        "action": "drop-embedded-font", "reason": ""})
+
+    # 2) presentation.xml：删 embeddedFontLst 段 + 关 embedTrueTypeFonts/saveSubsetFonts
+    pxml = "ppt/presentation.xml"
+    if pxml in raw:
+        x = xml_overrides.get(pxml, raw[pxml])
+        x2 = re.sub(rb'<p:embeddedFontLst\b.*?</p:embeddedFontLst>', b"", x, flags=re.S)
+        # 自闭合形式（无嵌入项时）也一并清掉
+        x2 = re.sub(rb'<p:embeddedFontLst\b[^>]*/>', b"", x2)
+        x2 = re.sub(rb'\s+embedTrueTypeFonts="[^"]*"', b"", x2)
+        x2 = re.sub(rb'\s+saveSubsetFonts="[^"]*"', b"", x2)
+        if x2 != x:
+            xml_overrides[pxml] = x2
+
+    # 3) presentation.xml.rels：删指向 fonts/ 的 Relationship
+    prels = "ppt/_rels/presentation.xml.rels"
+    if prels in raw:
+        r = xml_overrides.get(prels, raw[prels])
+        r2 = re.sub(rb'<Relationship\b[^>]*Target="fonts/[^"]*"[^>]*/>', b"", r)
+        if r2 != r:
+            xml_overrides[prels] = r2
+
+    # 4) [Content_Types].xml：删 fntdata Default（ttf/otf 的 Default 可能被别处用，保守不动）
+    ct_name = "[Content_Types].xml"
+    if ct_name in raw:
+        ct = xml_overrides.get(ct_name, raw[ct_name])
+        ct2 = re.sub(rb'<Default\b[^>]*Extension="fntdata"[^>]*/>', b"", ct)
+        if ct2 != ct:
+            xml_overrides[ct_name] = ct2
+
+    warnings.append(f"strip-embedded-fonts|{len(fonts)}")
+    return len(fonts)

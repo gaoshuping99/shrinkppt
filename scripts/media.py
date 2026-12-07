@@ -45,6 +45,7 @@ class MediaRef:
     host: str                   # 宿主 xml 路径
     elem: str                   # picture / shape-fill / background / video / audio / unknown
     display_px: tuple[int, int] | None  # 该引用处的显示像素 (w,h)
+    crop_keep: tuple[float, float] | None = None  # 裁剪后保留比例 (w,h)
 
 
 @dataclass
@@ -68,8 +69,19 @@ class MediaEntry:
 
     @property
     def max_display_px(self) -> tuple[int, int] | None:
-        """一图多引用时取最大显示尺寸，保证任一处都不糊。"""
-        dims = [r.display_px for r in self.refs if r.display_px]
+        """一图多引用时取所需源图最大尺寸；裁剪引用按可见比例反推。"""
+        dims = []
+        for ref in self.refs:
+            if not ref.display_px:
+                continue
+            w, h = ref.display_px
+            if ref.crop_keep:
+                keep_w, keep_h = ref.crop_keep
+                if keep_w > 0:
+                    w = round(w / keep_w)
+                if keep_h > 0:
+                    h = round(h / keep_h)
+            dims.append((w, h))
         if not dims:
             return None
         return (max(d[0] for d in dims), max(d[1] for d in dims))
@@ -129,7 +141,7 @@ def _parse_rels(data: bytes, rels_path: str) -> dict[str, dict]:
 
 # 元素类型判定：在 slide XML 里根据 r:embed/r:link 所处上下文推断，并抓取同一 spPr 的 a:ext。
 def _classify_refs(slide_xml: bytes, rid2rel: dict[str, dict]):
-    """产出 [(rid, elem, display_px|None)]。用轻量正则扫描 <p:pic>/<p:bg>/videoFile 等块。"""
+    """产出 [(rid, elem, display_px|None, crop_keep|None)]。"""
     results = []
     text = slide_xml
 
@@ -150,18 +162,35 @@ def _classify_refs(slide_xml: bytes, rid2rel: dict[str, dict]):
         display = None
         if ext:
             display = (int(ext.group(1)), int(ext.group(2)))
-        results.append((rid, elem, display))
+        crop_keep = None
+        # srcRect 位于同一 p:pic 中。记录可见比例，让降采样以裁剪后的
+        # 有效像素为准；否则小头像会先缩到显示框尺寸，再裁掉大半而变糊。
+        pic_start = text.rfind(b"<p:pic", 0, m.start())
+        pic_end = text.find(b"</p:pic>", m.end())
+        if pic_start >= 0 and pic_end >= 0:
+            block = text[pic_start:pic_end + len(b"</p:pic>")]
+            sr = re.search(rb'<a:srcRect\b([^>]*)/?>', block)
+            if sr:
+                attrs = sr.group(1)
+                def _crop_attr(name: bytes) -> int:
+                    found = re.search(rb'\b' + name + rb'="(-?\d+)"', attrs)
+                    return int(found.group(1)) if found else 0
+                keep_w = 1.0 - (_crop_attr(b"l") + _crop_attr(b"r")) / 100000.0
+                keep_h = 1.0 - (_crop_attr(b"t") + _crop_attr(b"b")) / 100000.0
+                if keep_w > 0 and keep_h > 0:
+                    crop_keep = (keep_w, keep_h)
+        results.append((rid, elem, display, crop_keep))
 
     # 2) 视频/音频。PowerPoint 的视频对象引用较杂，需覆盖多种：
     #    <a:videoFile r:link|r:embed>、<a:audioFile ...>、<p:videoFile ...>、
     #    以及 <p14:media r:embed> / <*:media r:embed|r:link>（真正的 .../media 关系载体）。
     for m in re.finditer(rb'<(?:a|p):videoFile\b[^>]*\br:(?:link|embed)="([^"]+)"', text):
-        results.append((m.group(1).decode(), "video", None))
+        results.append((m.group(1).decode(), "video", None, None))
     for m in re.finditer(rb'<(?:a|p):audioFile\b[^>]*\br:(?:link|embed)="([^"]+)"', text):
-        results.append((m.group(1).decode(), "audio", None))
+        results.append((m.group(1).decode(), "audio", None, None))
     # p14:media / a14:media / 任意前缀 :media —— 载 .../media 关系的 r:embed(或 r:link)
     for m in re.finditer(rb'<[a-z0-9]+:media\b[^>]*\br:(?:embed|link)="([^"]+)"', text):
-        results.append((m.group(1).decode(), "video", None))
+        results.append((m.group(1).decode(), "video", None, None))
 
     return results
 
@@ -212,7 +241,7 @@ def build_index(raw: dict[str, bytes], retina: float = 1.0) -> dict[str, MediaEn
                 lp = _norm_target(_rels_path_for(spath), tgt.group(1).decode())
                 slide_layout.setdefault(lp, []).append(pageno)
         # 分类媒体引用
-        for rid, elem, display in _classify_refs(sdata, rid2rel):
+        for rid, elem, display, crop_keep in _classify_refs(sdata, rid2rel):
             rel = rid2rel.get(rid)
             if not rel or rel["external"]:
                 continue
@@ -220,7 +249,8 @@ def build_index(raw: dict[str, bytes], retina: float = 1.0) -> dict[str, MediaEn
             if display:
                 dpx = (emu_to_px(display[0], retina), emu_to_px(display[1], retina))
             add_ref(rel["target"], MediaRef(page=pageno, scope="slide", host=spath,
-                                            elem=elem, display_px=dpx))
+                                            elem=elem, display_px=dpx,
+                                            crop_keep=crop_keep))
 
     # layout -> master 映射
     for lp in list(slide_layout.keys()):
@@ -248,7 +278,7 @@ def build_index(raw: dict[str, bytes], retina: float = 1.0) -> dict[str, MediaEn
                     host_pages += slide_layout.get(lp, [])
         else:
             host_pages = []
-        for rid, elem, display in _classify_refs(raw.get(name, b""), rid2rel):
+        for rid, elem, display, crop_keep in _classify_refs(raw.get(name, b""), rid2rel):
             rel = rid2rel.get(rid)
             if not rel or rel["external"]:
                 continue
@@ -258,10 +288,12 @@ def build_index(raw: dict[str, bytes], retina: float = 1.0) -> dict[str, MediaEn
             if host_pages:
                 for pg in sorted(set(host_pages)):
                     add_ref(rel["target"], MediaRef(page=pg, scope=scope, host=name,
-                                                    elem=elem, display_px=dpx))
+                                                    elem=elem, display_px=dpx,
+                                                    crop_keep=crop_keep))
             else:
                 add_ref(rel["target"], MediaRef(page=None, scope=scope, host=name,
-                                                elem=elem, display_px=dpx))
+                                                elem=elem, display_px=dpx,
+                                                crop_keep=crop_keep))
 
     return entries
 

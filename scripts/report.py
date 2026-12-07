@@ -36,6 +36,8 @@ UI = {
         "not_compressed": "Not further compressed ({n}):",
         "still_large": "⚠️ Still large after compression ({sz} > {th}MB). Biggest remaining:",
         "pct_of_file": "of file",
+        "font_warn": "⚠️ Embedded fonts take {sz} ({n} file(s)). If every display machine already has these fonts (internal use), strip them to shrink a lot more:",
+        "font_stripped": "Embedded fonts removed: {n} file(s), freed {sz}. ⚠️ On machines without these fonts, text falls back to system fonts.",
         "notes": "Notes:",
         "output": "Output:",
         "count_unit": "",
@@ -52,6 +54,8 @@ UI = {
         "not_compressed": "未进一步压缩（{n} 项）：",
         "still_large": "⚠️ 压缩后仍较大（{sz} > {th}MB），残余体积大头：",
         "pct_of_file": "占文件",
+        "font_warn": "⚠️ 嵌入字体占 {sz}（{n} 个文件）。若所有展示机都已装这些字体（内部使用），可剔除以进一步大幅瘦身：",
+        "font_stripped": "已剔除嵌入字体：{n} 个文件，释放 {sz}。⚠️ 在没装这些字体的电脑上，相应文字会回退到系统字体。",
         "notes": "提示：",
         "output": "产出：",
         "count_unit": "个",
@@ -89,6 +93,7 @@ MSG = {
         "video-hevc": "video HEVC re-encode", "video-h264": "video H.264 re-encode",
         "audio-recompress": "audio re-encode 128k", "font-subset": "font subset",
         "drop-unused-layout": "removed unused layout", "drop-thumbnail": "removed thumbnail",
+        "drop-embedded-font": "removed embedded font",
         "drop-orphan-media": "removed unref media", "drop-orphan-embed": "removed unref embed",
         "drop-orphan-tag": "removed unref tag", "drop-orphan-aux": "removed unref part",
         "resize": " resize→{0}px", "crop-discard": "+crop discard",
@@ -106,6 +111,7 @@ MSG = {
         "crop-discard|": "Crop-pixel discard: processed {0} (cropped areas removed, not restorable).",
         "drop-unused-layouts|": "Removed {0} unused layout(s) (not referenced by any slide).",
         "strip-fast-save|": "Removed {0} redundant thumbnail(s) (PowerPoint regenerates on save).",
+        "strip-embedded-fonts|": "Removed {0} embedded font(s): text falls back to system fonts on machines without them (glyphs change, content/layout stay).",
         "font-subset-done": "Fonts subset: deck text can no longer be edited (new chars show as tofu).",
         "font-subset-no-chars": "Font subset skipped: no characters collected.",
         "font-subset-obfuscated|": "Font subset skipped for {0}: looks OOXML-obfuscated.",
@@ -143,6 +149,7 @@ MSG = {
         "crop-discard|": "裁剪像素丢弃：处理了 {0} 处（被裁区域已删除，不可再拖回）。",
         "drop-unused-layouts|": "删除无用版式 {0} 个（未被任何幻灯片引用）。",
         "strip-fast-save|": "去除冗余缩略图 {0} 个（PowerPoint 保存时会自动重建）。",
+        "strip-embedded-fonts|": "剔除嵌入字体 {0} 个：在没装这些字体的电脑上，相应文字会回退到系统字体（字形变样，内容和排版不变）。",
         "font-subset-done": "已子集化字体：deck 文字将无法再增改（新字符会显示为缺字）。",
         "font-subset-no-chars": "字体子集化跳过：未采集到用字。",
         "font-subset-obfuscated|": "字体子集化跳过 {0}：疑似 OOXML 混淆字体。",
@@ -350,6 +357,17 @@ def render_text(report: dict, index: dict, analyze_only: bool = False, lang: str
         if sl.get("suggest_cmd"):
             L.append(_t("suggest-cmd", lang))
             L.append(f"  {sl['suggest_cmd']}")
+        L.append("")
+
+    # 嵌入字体体检：提醒(未剔除且超阈值) 或 已剔除回执
+    ef = report.get("embedded_fonts")
+    if ef:
+        if ef.get("stripped"):
+            L.append(u["font_stripped"].format(n=ef["count"], sz=_fmt(ef["bytes"])))
+        else:
+            L.append(u["font_warn"].format(sz=_fmt(ef["bytes"]), n=ef["count"]))
+            if ef.get("suggest_cmd"):
+                L.append(f"  {ef['suggest_cmd']}")
         L.append("")
 
     if report["warnings"]:

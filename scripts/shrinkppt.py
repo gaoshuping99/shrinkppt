@@ -3,15 +3,16 @@
 
 用法:
   python shrinkppt.py <input.pptx> [--out DIR]
-      [--no-repack-formats]   # 默认开: PNG→JPEG 跨格式(会成对改 Content_Types+rels)
-      [--subset-fonts]        # 默认关: 字体子集化(破坏性)
-      [--apply-crop]          # 默认关: 裁剪像素丢弃(改 slide XML)
+      [--no-repack-formats]      # 默认开: PNG→JPEG 跨格式(会成对改 Content_Types+rels)
+      [--subset-fonts]           # 默认关: 字体子集化(破坏性,锁死文字编辑)
+      [--strip-embedded-fonts]   # 默认关: 剔除嵌入字体(仅内部场景;超阈值时报告会提示)
+      [--apply-crop]             # 默认关: 裁剪像素丢弃(改 slide XML)
       [--av-codec auto|hevc|x264] [--jpeg-quality 88] [--retina 2.0]
       [--min-save-kb 64] [--lang en|zh]
   python shrinkppt.py <input.pptx> --analyze-only   # 只出报告, 不写新 pptx
 
 核心不动 XML；唯一例外是 PNG→JPEG 时成对改 [Content_Types].xml 与对应 rels 的扩展名。
-默认输出到输入文件同目录（可 --out 覆盖）。
+默认就地替换原文件(原件进回收站)、只打印报告不落报告文件；默认不碰嵌入字体。
 """
 
 from __future__ import annotations
@@ -58,7 +59,7 @@ PRECOMPRESSED_EXT = {"jpg", "jpeg", "png", "gif", "mp4", "mov", "m4v", "m4a",
 
 def _move_to_trash(path: str) -> str:
     """把文件移到回收站（可恢复），而非永久删除。
-    优先各平台原生回收站；失败则兜底 rename 到同目录 .trash 备份。
+    使用各平台原生回收站；失败则停止，保留原文件。
     返回一句人类可读的去向说明。"""
     ap = os.path.abspath(path)
     system = platform.system()
@@ -76,7 +77,7 @@ def _move_to_trash(path: str) -> str:
         except (OSError, subprocess.SubprocessError):
             pass
     elif system == "Windows":
-        # Windows：优先 send2trash（若装了），否则兜底
+        # Windows：使用 send2trash（若装了）
         try:
             import send2trash  # type: ignore
             send2trash.send2trash(ap)
@@ -97,18 +98,7 @@ def _move_to_trash(path: str) -> str:
                     return "已移入回收站 (gio trash)"
             except (OSError, subprocess.SubprocessError):
                 pass
-    # 兜底：无法进系统回收站时，改名到同目录 .shrinkppt-trash/ 里保底（绝不永久删）
-    backup_dir = os.path.join(os.path.dirname(ap), ".shrinkppt-trash")
-    os.makedirs(backup_dir, exist_ok=True)
-    dest = os.path.join(backup_dir, os.path.basename(ap))
-    if os.path.exists(dest):
-        stem_, ext_ = os.path.splitext(os.path.basename(ap))
-        n = 1
-        while os.path.exists(dest):
-            dest = os.path.join(backup_dir, f"{stem_}.{n}{ext_}")
-            n += 1
-    os.replace(ap, dest)
-    return f"系统回收站不可用，已改存到 {dest}（未永久删除）"
+    raise RuntimeError("系统废纸篓不可用，已停止替换；原文件未改动。")
 
 
 def _osa_quote(s: str) -> str:
@@ -187,6 +177,9 @@ def _sha(data: bytes) -> str:
 
 
 def _find_soffice() -> str | None:
+    # Allow callers to skip LibreOffice render check (e.g. for files LO can't open)
+    if os.environ.get("SHRINKPPT_SKIP_LIBREOFFICE"):
+        return None
     # 先查 PATH（跨平台，含 Windows soffice.exe）
     for name in ("soffice", "soffice.exe", "libreoffice"):
         p = shutil.which(name)
@@ -351,8 +344,10 @@ def _rewrite_rels_target(rels: bytes, old_base: str, new_base: str) -> bytes:
 def compress(input_pptx: str, out_dir: str, *, analyze_only: bool,
              repack_formats: bool, subset_fonts: bool, apply_crop: bool,
              drop_unused_layouts: bool, strip_fast_save: bool,
+             strip_embedded_fonts: bool,
              av_codec: str, jpeg_quality: int, retina: float, min_save_kb: int,
              still_large_mb: float = 10.0, lang: str = "en",
+             embed_font_warn_mb: float = 5.0,
              video_crf: int = 23, video_max_width: int = 1920,
              video_max_height: int = 1080, video_fps: float | None = None,
              audio_bitrate: str = "128k", in_place: bool = True,
@@ -399,6 +394,8 @@ def compress(input_pptx: str, out_dir: str, *, analyze_only: bool,
                             "reason": "analyze-only"})
         rep = R.build_report(input_pptx, None, os.path.getsize(input_pptx), None,
                              index, results, [], warnings, _now_iso())
+        rep["embedded_fonts"] = _embedded_font_notice(
+            raw, input_pptx, embed_font_warn_mb, stripped=False)
         text = R.render_text(rep, index, analyze_only=True, lang=lang)
         stem = os.path.splitext(os.path.basename(input_pptx))[0]
         if write_report:
@@ -480,6 +477,8 @@ def compress(input_pptx: str, out_dir: str, *, analyze_only: bool,
     # hidden 数据对象导致 PowerPoint 报损坏，已移除（体积收益极小、风险极高）。
     if strip_fast_save:
         CL.strip_fast_save(raw, drops, xml_overrides, results, warnings)
+    if strip_embedded_fonts:
+        CL.strip_embedded_fonts(raw, drops, xml_overrides, results, warnings)
     for n in xml_overrides:
         if n not in xml_touched:
             xml_touched.append(n)
@@ -568,7 +567,11 @@ def compress(input_pptx: str, out_dir: str, *, analyze_only: bool,
     if in_place:
         # 就地模式：先把原文件移入回收站（可恢复），再把压缩产物放回原路径。
         # 顺序保证：校验已过 + baseline 已在上面基于原文件算好，此刻移原文件安全。
-        trash_note = _move_to_trash(out_pptx)
+        try:
+            trash_note = _move_to_trash(out_pptx)
+        except RuntimeError:
+            os.remove(tmp_pptx)
+            raise
         warnings.append(f"trashed-original|{trash_note}")
         os.replace(tmp_pptx, out_pptx)
     else:
@@ -581,17 +584,22 @@ def compress(input_pptx: str, out_dir: str, *, analyze_only: bool,
     if _skipped:
         warnings.append(f"idempotent-skip|{_skipped}")
 
-    # 写幂等标记 sidecar（在包外，不影响 pptx 结构）
-    try:
-        with open(sidecar, "w", encoding="utf-8") as f:
-            json.dump({"tool": "shrinkppt", "version": "1.0.1",
-                       "media_sha": final_media_sha}, f, ensure_ascii=False)
-    except OSError:
-        pass
+    # 仅显式要求报告时保存缓存；默认不留下过程性文件。
+    if write_report:
+        try:
+            with open(sidecar, "w", encoding="utf-8") as f:
+                json.dump({"tool": "shrinkppt", "version": "1.1.0",
+                           "media_sha": final_media_sha}, f, ensure_ascii=False)
+        except OSError:
+            pass
 
     out_bytes = os.path.getsize(out_pptx)
     rep = R.build_report(input_pptx, out_pptx, orig_bytes,
                          out_bytes, index, results, xml_touched, warnings, _now_iso())
+
+    # ---- 嵌入字体提醒：未剔除且体积超阈值 → 报告里提示 + 给可复制命令（人为判断）----
+    rep["embedded_fonts"] = _embedded_font_notice(
+        raw, input_pptx, embed_font_warn_mb, stripped=strip_embedded_fonts)
 
     # ---- 压缩后仍很大 → 自动触发残余大头详细分析 ----
     rep["still_large"] = None
@@ -645,6 +653,28 @@ def _residual_analysis(rep, index, out_bytes, threshold_mb, input_pptx=None):
             f'--video-crf 28 --video-max-width 1280')
     return result
 
+
+def _embedded_font_notice(raw, input_pptx, warn_mb: float, *, stripped: bool) -> dict | None:
+    """嵌入字体体检：扫 ppt/fonts/ 总量。
+    - stripped=True（已加 --strip-embedded-fonts）：返回"已剔除 N 个/释放 X"的记录。
+    - stripped=False 且总量 > warn_mb：返回提醒 + 一条可直接复制的 --strip-embedded-fonts
+      命令，让用户按"展示机是否已装字体"自行决定（我们不替用户做跨机器显示的取舍）。
+    - 否则（没有嵌入字体，或体积未超阈值）：返回 None，报告里不出现这一节。
+    嵌入字体不计入 media 索引，这是独立体检，不影响其它逻辑。
+    """
+    count, total = CL.scan_embedded_fonts(raw)
+    if count == 0:
+        return None
+    if stripped:
+        return {"stripped": True, "count": count, "bytes": total}
+    if total < warn_mb * 1024 * 1024:
+        return None
+    base = os.path.basename(input_pptx)
+    return {
+        "stripped": False, "count": count, "bytes": total,
+        "warn_mb": warn_mb,
+        "suggest_cmd": f'python3 shrinkppt.py "{base}" --strip-embedded-fonts',
+    }
 
 
 def _kind_of(ext: str) -> str:
@@ -712,6 +742,12 @@ def main():
     ap.add_argument("--no-repack-formats", action="store_true", help="关闭 PNG→JPEG 跨格式转换")
     ap.add_argument("--subset-fonts", action="store_true",
                     help="字体子集化(破坏性,默认关:会锁死文字编辑)")
+    ap.add_argument("--strip-embedded-fonts", action="store_true",
+                    help="剔除全部嵌入字体(默认关)：删 ppt/fonts/*.fntdata+去 embeddedFontLst。"
+                         "⚠️ 仅内部场景(展示机已装对应字体)——外发给没装字体的人会字形回退。"
+                         "默认关时若嵌入字体超阈值，报告会提醒并给出此命令供人为判断。")
+    ap.add_argument("--embed-font-warn-mb", type=float, default=5.0,
+                    help="嵌入字体总量超过此 MB 时，在报告里提醒可用 --strip-embedded-fonts(默认5)")
     # 以下 3 项冗余清理默认开启，用 --no-* 关闭
     ap.add_argument("--no-crop", action="store_true", help="不做裁剪像素丢弃")
     ap.add_argument("--no-drop-layouts", action="store_true", help="不删无用版式")
@@ -775,12 +811,14 @@ def main():
              apply_crop=clean and not args.no_crop,
              drop_unused_layouts=clean and not args.no_drop_layouts,
              strip_fast_save=clean and not args.no_strip_fast_save,
+             strip_embedded_fonts=args.strip_embedded_fonts,
              av_codec=args.av_codec,
              jpeg_quality=args.jpeg_quality,
              retina=args.retina,
              min_save_kb=args.min_save_kb,
              still_large_mb=args.still_large_mb,
              lang=args.lang,
+             embed_font_warn_mb=args.embed_font_warn_mb,
              video_crf=args.video_crf,
              video_max_width=args.video_max_width,
              video_max_height=args.video_max_height,
